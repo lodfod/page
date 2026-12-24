@@ -85,3 +85,7 @@ Remote and local images both show in place, and the alt text becomes the caption
 ## Code
 
 `Sources/PageCore` is the Markdown scanner, image paths, import and export, with no UI. `Sources/Page` is the app; `Commands.swift` is the single list behind both the menus and ⌘K.
+
+## License
+
+[MIT](LICENSE)
