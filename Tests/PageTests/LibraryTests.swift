@@ -167,6 +167,46 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(library.feed.titles, ["A", "B", "C", "D"]); XCTAssertTrue(NSDocumentController.shared.documents.isEmpty)
     }
 
+    func testSearchEverywhere() throws {
+        try write("a.md", "# Quiet tools\n\nThe trams are half empty.", daysAgo: 0); try write("Travel/b.md", "# Lisbon\n\nBoats, mostly.", daysAgo: 1)
+        library.show(at: nil); load()
+        func palette(_ v: NSView?) throws -> Palette { try XCTUnwrap(v?.subviews.last as? Palette) }
+        func results(_ p: Palette, _ q: String) -> [String] {
+            p.query = q
+            for _ in 0..<100 where p.isSearching { settle(0.02) }
+            return p.list.items.map(\.title)
+        }
+        // From the library.
+        library.showPalette(nil); settle(0.1)
+        var p = try palette(library.window!.contentView)
+        XCTAssertEqual(p.list.items.prefix(2).map(\.title), ["Quiet tools", "Lisbon"])
+        XCTAssertTrue(p.list.items.contains { $0.title == "Import…" }); XCTAssertFalse(p.list.items.contains { ["Bold", "Export…", "Library", "Pin or Unpin"].contains($0.title) })
+        XCTAssertEqual(results(p, "lsbon"), ["Lisbon", "New page “lsbon”"])
+        XCTAssertEqual(results(p, "travel lis").first, "Lisbon")
+        XCTAssertEqual(results(p, "trams"), ["Quiet tools", "New page “trams”"])
+        XCTAssertEqual(p.list.items[0].detail, "The trams are half empty.")
+        XCTAssertEqual(results(p, "impot").first, "Import…")
+        library.showPalette(nil); XCTAssertNil(library.overlay); library.showPalette(nil)
+        p = try palette(library.window!.contentView); _ = results(p, "trams")
+        _ = p.control(p.focus as! NSTextField, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:))); settle()
+        XCTAssertNil(library.overlay)
+        let page = try XCTUnwrap(NSDocumentController.shared.documents.first?.windowControllers.first as? PageWindow)
+        XCTAssertEqual((page.editor.string as NSString).substring(with: page.editor.selectedRange()), "trams", "opens where the words are")
+
+        // From a page, without the library on screen.
+        page.showPalette(nil); settle(0.1)
+        p = try palette(page.window!.contentView)
+        XCTAssertEqual(p.list.items.first?.title, "Lisbon", "the open page isn't offered until asked for")
+        XCTAssertTrue(p.list.items.contains { $0.title == "Bold" })
+        XCTAssertEqual(results(p, "quiet").prefix(2), ["Quiet tools", "Quiet tools"], "the page and its heading")
+        XCTAssertEqual(results(p, "boats").first, "Lisbon")
+        _ = results(p, "lisbon"); _ = p.control(p.focus as! NSTextField, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:))); settle()
+        XCTAssertEqual(NSDocumentController.shared.documents.count, 2)
+
+        // The library's own field forgives slips too.
+        library.show(at: nil); load(); search("lisbno"); XCTAssertEqual(library.feed.titles, ["Lisbon", "+lisbno"])
+    }
+
     func testDroppingFilesAddsThem() throws {
         let outside = dir.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
@@ -217,6 +257,9 @@ final class LibraryTests: XCTestCase {
         library.window!.appearance = NSAppearance(named: .darkAqua); shot("L7-hover-dark"); library.window!.appearance = NSAppearance(named: .aqua)
         Pins.toggle(dir.appendingPathComponent("3.md")); defer { Pins.all = [] }
         library.look(in: ""); hover(150); shot("L9-pinned"); library.look(in: "Travel"); shot("L10-folder"); library.look(in: "")
+        library.showPalette(nil); shot("S1-empty")
+        let p = library.overlay as! Palette; p.query = "the"; settle(0.3); shot("S2-query"); p.query = "lsbon"; settle(0.3)
+        library.window!.appearance = NSAppearance(named: .darkAqua); shot("S3-typo"); library.window!.appearance = NSAppearance(named: .aqua); library.showPalette(nil)
         search("off season"); shot("L2-search")
         search(""); library.feed.move(1); library.feed.move(3); library.window!.appearance = NSAppearance(named: .darkAqua); shot("L3-dark")
         library.window!.appearance = NSAppearance(named: .aqua); Library.folder = nil; library.show(at: nil); shot("L4-empty")

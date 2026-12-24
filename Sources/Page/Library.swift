@@ -29,7 +29,8 @@ final class Library: NSWindowController, NSTextFieldDelegate, NSWindowDelegate {
     }()
     private let empty = label("", 15, Theme.muted)
     private lazy var choose = PillButton("Choose folder  ↩") { [weak self] in self?.chooseFolder() }
-    private var articles: [Article] = []
+    private(set) var articles: [Article] = []
+    private(set) var overlay: Overlay?
     private var generation = 0
     private var scanned = false
     private var top: NSLayoutConstraint!, tall: NSLayoutConstraint!
@@ -95,6 +96,7 @@ final class Library: NSWindowController, NSTextFieldDelegate, NSWindowDelegate {
 
     func show(at frame: NSRect?) {
         if let frame, visibleFrame == nil { window?.setFrame(frame, display: false) }
+        dismissOverlay()
         field.stringValue = ""
         feed.clear()
         update()
@@ -108,8 +110,33 @@ final class Library: NSWindowController, NSTextFieldDelegate, NSWindowDelegate {
     func windowDidBecomeKey(_ n: Notification) { refresh() }
     func windowWillEnterFullScreen(_ n: Notification) { window?.toolbar?.isVisible = false }
     func windowWillExitFullScreen(_ n: Notification) { window?.toolbar?.isVisible = true }
-    @objc func showPalette(_ sender: Any?) { focus() }
-    @objc func find(_ sender: Any?) { focus() }
+    @objc func find(_ sender: Any?) { dismissOverlay(); focus() }
+
+    @objc func showPalette(_ sender: Any?) {
+        if overlay != nil { dismissOverlay(); return }
+        guard let page = window?.contentView, window?.attachedSheet == nil else { return }
+        // Only what can be done from here.
+        let commands = Command.all.filter { c in
+            guard c.inPalette, c.menu != "Format", ![#selector(find(_:)), #selector(AppDelegate.showLibrary(_:))].contains(c.action) else { return false }
+            if c.action == #selector(pinPage(_:)) { return feed.picked != nil }
+            return AppDelegate.instancesRespond(to: c.action) || NSDocumentController.instancesRespond(to: c.action)
+        }
+        let o = Palette(current: nil, headings: [], commands: commands.map { $0.item() }, footer: "") { [weak self] in self?.display($0, finding: $1) }
+        overlay = o
+        o.onClose = { [weak self] in self?.dismissOverlay() }
+        o.frame = page.bounds
+        o.autoresizingMask = [.width, .height]
+        page.addSubview(o)
+        o.layoutSubtreeIfNeeded()
+        window?.makeFirstResponder(o.focus)
+    }
+
+    private func dismissOverlay() {
+        guard let o = overlay else { return }
+        overlay = nil
+        o.removeFromSuperview()
+        focus()
+    }
 
     func refresh(then done: (() -> Void)? = nil) {
         guard let folder = Self.folder else { articles = []; update(); done?(); return }
@@ -143,13 +170,20 @@ final class Library: NSWindowController, NSTextFieldDelegate, NSWindowDelegate {
             isBlank = blank
             field.stringValue = ""; field.isHidden = blank
             top.constant = blank ? 86 : 70; tall.constant = blank ? 0 : 40
-            focus()
+            if overlay == nil { focus() }
         }
         if !scope.isEmpty, scanned, !articles.contains(where: { holds(scope, $0) }) { scope = "" }
         let q = query, here = articles.filter { holds(scope, $0) }, pins = q.isEmpty ? Pins.all : []
-        let titled = q.isEmpty ? here.filter { !pins.contains(Self.path($0.file)) } : here.filter { $0.title.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
-        let rest = q.isEmpty ? [] : here.filter { a in a.matches(q) && !titled.contains { $0.file == a.file } }
+        let titled = q.isEmpty ? here.filter { !pins.contains(Self.path($0.file)) } : named(q, here)
+        let taken = Set(titled.map(\.file)), rest = q.isEmpty ? [] : here.filter { !taken.contains($0.file) && $0.matches(q) }
         feed.show(titled + rest, pinned: here.filter { pins.contains(Self.path($0.file)) }, folders: folders(), grouped: q.isEmpty, create: q.isEmpty && !articles.isEmpty ? nil : q, root: Self.folder)
+    }
+
+    /// Titles that match, best first.
+    private func named(_ q: String, _ here: [Article]) -> [Article] {
+        let fuzzy = Fuzzy(q)
+        return here.enumerated().compactMap { i, a in fuzzy.match(.init(a.title)).map { (score: $0.score, i: i, a: a) } }
+            .sorted { ($0.score, $1.i) > ($1.score, $0.i) }.map(\.a)
     }
 
     // MARK: Folders
@@ -201,16 +235,18 @@ final class Library: NSWindowController, NSTextFieldDelegate, NSWindowDelegate {
         }
     }
 
-    private func create(_ title: String) {
+    func create(_ title: String) {
         guard !title.isEmpty else { NSDocumentController.shared.newDocument(nil); return }
         guard let folder = home else { return }
         do { display(try Shelf.create(title, in: folder), writing: true) } catch { NSDocumentController.shared.presentError(error) }
     }
 
-    private func display(_ file: URL, writing: Bool = false) {
+    private func display(_ file: URL, writing: Bool = false, finding words: String? = nil) {
         NSDocumentController.shared.openDocument(withContentsOf: file, display: true) { document, _, error in
             if let error { NSDocumentController.shared.presentError(error); self.refresh(); return }
-            guard writing, let page = document?.windowControllers.first as? PageWindow else { return }
+            guard let page = document?.windowControllers.first as? PageWindow else { return }
+            if let words { page.window?.layoutIfNeeded(); page.show(words) }
+            guard writing else { return }
             page.editor.setSelectedRange(NSRange(location: (page.editor.string as NSString).length, length: 0))
         }
     }

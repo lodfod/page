@@ -52,86 +52,7 @@ class Overlay: NSView {
     }
 }
 
-// MARK: - Command palette
-
-final class Palette: Overlay, NSTextFieldDelegate {
-    struct Item {
-        var title: String, detail: String, symbol: String, keys = "", always: Bool, run: () -> Void
-    }
-    private let field = Overlay.field(17)
-    private let list = PaletteList()
-    private let items: [Item]
-    override var focus: NSView? { field }
-    var placeholder: String {
-        get { field.placeholderString ?? "" }
-        set { field.placeholderAttributedString = NSAttributedString(string: newValue, attributes: [.foregroundColor: Theme.faint, .font: field.font!]) }
-    }
-
-    init(items: [Item], footer: String) {
-        self.items = items
-        super.init(width: 560, top: 96)
-        field.delegate = self
-        field.setAccessibilityLabel("Search")
-        let foot = label(footer, 11.5, Theme.faint)
-        let footGap: CGFloat = footer.isEmpty ? 0 : 6, footInset: CGFloat = footer.isEmpty ? 0 : -12
-        add(field, to: panel); add(list, to: panel); add(foot, to: panel)
-        NSLayoutConstraint.activate([
-            field.topAnchor.constraint(equalTo: panel.topAnchor, constant: 17),
-            field.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 20),
-            field.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -20),
-            list.topAnchor.constraint(equalTo: field.bottomAnchor, constant: 14),
-            list.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 8),
-            list.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -8),
-            foot.topAnchor.constraint(equalTo: list.bottomAnchor, constant: footGap),
-            foot.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 20),
-            foot.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: footInset),
-        ])
-        list.onRun = { [weak self] in self?.run($0) }
-        list.items = items.filter(\.always)
-    }
-    required init?(coder: NSCoder) { fatalError() }
-
-    private func run(_ item: Item) { onClose(); item.run() }
-
-    func controlTextDidChange(_ n: Notification) {
-        let q = field.stringValue.trimmingCharacters(in: .whitespaces)
-        if q.isEmpty { list.items = items.filter(\.always); return }
-        var scored: [(order: Int, score: Int, item: Item)] = []
-        for (i, item) in items.enumerated() {
-            if let score = Self.score(q, item.title) { scored.append((i, score, item)) }
-        }
-        scored.sort { a, b in a.score == b.score ? a.order < b.order : a.score > b.score }
-        list.items = scored.map(\.item)
-    }
-
-    /// Letters in order; better when they start words or sit together.
-    static func score(_ query: String, _ title: String) -> Int? {
-        let q = Array(query.lowercased().filter { !$0.isWhitespace }), t = Array(title.lowercased())
-        if title.lowercased().hasPrefix(query.lowercased()) { return 1000 }
-        if let r = title.lowercased().range(of: query.lowercased()) {
-            return 500 - title.lowercased().distance(from: title.lowercased().startIndex, to: r.lowerBound)
-        }
-        var i = 0, score = 0, last = -2
-        for (j, c) in t.enumerated() where i < q.count && c == q[i] {
-            score += j == last + 1 ? 6 : j == 0 || !t[j - 1].isLetter ? 8 : 0
-            last = j; i += 1
-        }
-        return i == q.count && score >= q.count * 4 ? score : nil
-    }
-
-    func control(_ c: NSControl, textView: NSTextView, doCommandBy s: Selector) -> Bool {
-        switch s {
-        case #selector(moveUp(_:)): list.move(-1)
-        case #selector(moveDown(_:)): list.move(1)
-        case #selector(insertTab(_:)): list.move(1)
-        case #selector(insertBacktab(_:)): list.move(-1)
-        case #selector(insertNewline(_:)): if let item = list.current { run(item) }
-        case #selector(cancelOperation(_:)): onClose()
-        default: return false
-        }
-        return true
-    }
-}
+// MARK: - Results
 
 final class PaletteList: NSView {
     var onRun: (Palette.Item) -> Void = { _ in }
@@ -154,6 +75,19 @@ final class PaletteList: NSView {
     private func announce() {
         guard let item = current, let window else { return }
         NSAccessibility.post(element: window, notification: .announcementRequested, userInfo: [.announcement: item.title])
+    }
+
+    /// Adds to the end without disturbing what is chosen or in view.
+    func extend(_ more: [Palette.Item]) {
+        let s = selected, t = top
+        items += more
+        selected = s; top = t
+    }
+
+    /// Moves by a page, stopping at either end.
+    func jump(_ d: Int) {
+        guard !items.isEmpty else { return }
+        move(min(max(selected + d, 0), items.count - 1) - selected)
     }
 
     func move(_ d: Int) {
@@ -186,7 +120,12 @@ final class PaletteList: NSView {
             }
             let right = keys(item.keys, in: r)
             let title = NSMutableAttributedString(string: item.title, attributes: [.font: NSFont.systemFont(ofSize: 14), .foregroundColor: Theme.ink])
-            if !item.detail.isEmpty { title.append(NSAttributedString(string: "   " + item.detail, attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: Theme.faint])) }
+            for m in item.marks where NSMaxRange(m) <= title.length { title.addAttribute(.font, value: NSFont.systemFont(ofSize: 14, weight: .bold), range: m) }
+            if !item.detail.isEmpty {
+                let detail = NSMutableAttributedString(string: "   " + item.detail, attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: Theme.faint])
+                if let m = item.detailMark { detail.addAttributes([.font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: Theme.ink], range: NSRange(location: m.location + 3, length: m.length)) }
+                title.append(detail)
+            }
             title.draw(with: NSRect(x: 42, y: r.midY - 9, width: right - 54, height: 20), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
         }
     }

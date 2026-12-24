@@ -358,10 +358,11 @@ final class EditorTests: XCTestCase {
     }
 
     func testPaletteMatching() {
-        XCTAssertNotNil(Palette.score("rm", "Reading Mode"))
-        XCTAssertNotNil(Palette.score("export", "Export…"))
-        XCTAssertNil(Palette.score("zq", "Reading Mode"))
-        XCTAssertGreaterThan(Palette.score("find", "Find…")!, Palette.score("find", "Refind")!)
+        func score(_ q: String, _ t: String) -> Double? { Fuzzy(q).match(.init(t))?.score }
+        XCTAssertNotNil(score("rm", "Reading Mode"))
+        XCTAssertNotNil(score("export", "Export…"))
+        XCTAssertNil(score("zq", "Reading Mode"))
+        XCTAssertGreaterThan(score("find", "Find…")!, score("find", "Refind")!)
     }
 
     func testCaretSitsOnItsLine() {

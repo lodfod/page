@@ -363,6 +363,33 @@ final class PageCoreTests: XCTestCase {
         XCTAssertEqual(images.map { r.destination(for: $0) }, ["https://c.com/photo-8fa.png", "https://c.com/my%20shot.webp", "https://c.com/qq.png"])
     }
 
+    func testFuzzy() {
+        func m(_ q: String, _ t: String, _ c: String? = nil) -> Fuzzy.Match? { Fuzzy(q).match(.init(t), context: c.map { .init($0) }) }
+        XCTAssertEqual(m("lis", "Lisbon, in the off season")?.ranges, [NSRange(location: 0, length: 3)])
+        XCTAssertEqual(m("season lisbon", "Lisbon, in the off season")?.ranges.count, 2, "any order")
+        XCTAssertEqual(m("nfer", "Notes from the edit room")?.ranges.map(\.location), [0, 6, 15, 20], "initials")
+        XCTAssertNotNil(m("lsbon", "Lisbon")); XCTAssertNotNil(m("lisbno", "Lisbon")); XCTAssertNotNil(m("quite", "On quiet tools")); XCTAssertNotNil(m("recieve", "What we receive"))
+        XCTAssertNil(m("xyz", "Lisbon")); XCTAssertNil(m("lisbon paris", "Lisbon")); XCTAssertNil(m("oen", "Notes from the edit room")); XCTAssertNil(m("", "Lisbon"))
+        XCTAssertNotNil(m("travel lisbon", "Lisbon", "Travel/2024")); XCTAssertNil(m("work lisbon", "Lisbon", "Travel"))
+        XCTAssertEqual(m("cafe", "Le Café 👩‍👩‍👧 x")?.ranges, [NSRange(location: 3, length: 4)])
+        XCTAssertEqual(m("x", "Le Café 👩‍👩‍👧 x")?.ranges, [NSRange(location: ("Le Café 👩‍👩‍👧 " as NSString).length, length: 1)])
+        let order = ["Tools", "Tools for quiet", "On tools", "Footools", "The old open loose shed", "Tolos"].map { m("tools", $0)?.score ?? -1 }
+        XCTAssertEqual(order, order.sorted(by: >)); XCTAssertGreaterThan(order[5], 0)
+
+        let p = Fuzzy.passage("QUIET tools", in: "# Title\n\nSome words come before all the quiet tools we keep, and then some more.\nNext")!
+        XCTAssertEqual((p.snippet as NSString).substring(with: p.mark), "quiet tools"); XCTAssertTrue(p.snippet.hasPrefix("…")); XCTAssertTrue(p.isPhrase); XCTAssertFalse(p.snippet.contains("Next"))
+        XCTAssertEqual(Fuzzy.passage("tools before", in: "before the tools")?.isPhrase, false); XCTAssertNil(Fuzzy.passage("tools zz", in: "before the tools"))
+        XCTAssertEqual(Fuzzy.passage("end", in: "the end")?.snippet, "the end"); XCTAssertEqual(Fuzzy.passage("title", in: "## Title")?.snippet, "Title")
+        XCTAssertEqual(Fuzzy.passage("work", in: "the *whole* **work**, `now`")?.snippet, "the whole work, now")
+    }
+
+    func testFuzzySpeed() {
+        let titles = (0..<5000).map { Fuzzy.Text("Notes from the edit room number \($0)") }, start = Date()
+        for q in ["n", "notes", "nfter", "rooom 42"] { let f = Fuzzy(q); _ = titles.compactMap { f.match($0) } }
+        XCTAssertLessThan(Date().timeIntervalSince(start), 4, "debug builds are many times slower than the app")
+        print("FUZZY", Date().timeIntervalSince(start) / 4)
+    }
+
     func testUnwrap() {
         XCTAssertEqual(Markdown("one\ntwo\n\n- a\n  b\n- c\n\n```\nx\ny\n```\n").unwrapped, "one two\n\n- a b\n- c\n\n```\nx\ny\n```\n")
     }

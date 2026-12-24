@@ -19,7 +19,7 @@ swift test
 | Key | Does |
 |---|---|
 | ⇧⌘O | Library |
-| ⌘K | Search pages, headings and every command |
+| ⌘K | Search everything, from anywhere |
 | ⇧⌘R | Reading mode (then J, K, Space, G) |
 | ⌘F | Find; ↑ and ↓ step through matches |
 | ⌘B ⌘I ⌘E ⌘L | Bold, italic, code, link |
@@ -35,6 +35,12 @@ swift test
 
 The first line of a blank page becomes its title. Return starts a new paragraph; ⇧Return breaks the line. Tab indents lists, and moves from the title to the text. ⌘-click follows a link; in reading mode a plain click does.
 
+## Search
+
+⌘K opens the same search over the library or any page. It finds pages by title or folder, the open page's headings, every command that applies, and then text inside pages. Return on a passage opens the page with those words selected. ↑ ↓ or Tab move, and Escape or ⌘K closes it.
+
+Matching is loose: part of a word, words in any order, initials (`nfer` for “Notes from the edit room”), and small typos all work for names. Text inside pages has to be spelled as written. The last row starts a new page with what you typed.
+
 ## Links, footnotes and contents
 
 - **Headings:** `[words](#a-heading)` jumps to a heading, and `other.md#a-heading` to one in another page. Names work as on GitHub, so a second “Notes” is `#notes-1`. Type `#` where the link goes, after ⌘L or in the link menu, to pick from the page's headings.
@@ -49,7 +55,7 @@ The first line of a blank page becomes its title. Return starts a new paragraph;
 
 ## Library
 
-The home page is a feed of every Markdown, MDX and text file in a folder you choose, newest first. They stay ordinary files. Type to search titles and text, ↑ and ↓ to move, Return to open. A page you start is saved to the folder you're looking at when you go back to the library, named after its title or first line. When searching, the last row starts a new page named after what you typed, and ⌘↩ does the same from anywhere in the list.
+The home page is a feed of every Markdown, MDX and text file in a folder you choose, newest first. They stay ordinary files. Type to filter by title, as loosely as ⌘K does, and by text; ↑ and ↓ to move, Return to open. A page you start is saved to the folder you're looking at when you go back to the library, named after its title or first line. When searching, the last row starts a new page named after what you typed, and ⌘↩ does the same from anywhere in the list.
 
 **Folders:** if the library has subfolders, their names sit above the feed. Click one, or press ← and → while the search field is empty. Search then stays inside that folder, and Escape goes back to everything.
 

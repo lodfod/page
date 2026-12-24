@@ -16,6 +16,10 @@ struct Command {
             + (mods.contains(.command) ? "⌘" : "") + (key == "\r" ? "↩" : key.uppercased())
     }
 
+    func item(_ name: String? = nil) -> Palette.Item {
+        Palette.Item(title: name ?? title, detail: "", symbol: symbol, keys: keys, always: true) { [action] in NSApp.sendAction(action, to: nil, from: nil) }
+    }
+
     static let all: [Command] = [
         Command("File", "New", "n", .command, #selector(NSDocumentController.newDocument(_:)), "square.and.pencil"),
         Command("File", "Open…", "o", .command, #selector(NSDocumentController.openDocument(_:)), "folder"),
@@ -73,6 +77,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Library.shared.show(at: page?.window?.frame)
         (page?.document as? Document)?.putAway()
     }
+    /// Reached only when no window is there to answer.
+    @objc func showPalette(_ sender: Any?) { showLibrary(nil); Library.shared.showPalette(nil) }
     @objc func chooseLibrary(_ sender: Any?) { showLibrary(nil); Library.shared.chooseFolder() }
 
     @objc func importPages(_ sender: Any?) { showLibrary(nil); Library.shared.importFiles() }

@@ -118,12 +118,24 @@ final class PageWindow: NSWindowController, NSWindowDelegate, EditorDelegate {
             if FileManager.default.fileExists(atPath: url.path) { NSWorkspace.shared.activateFileViewerSelecting([url]) } else { flash("\(url.lastPathComponent) isn’t there") }
             return
         }
+        Self.open(url) { page in if let section { page.editor.jump(toSection: section) } }
+    }
+
+    private static func open(_ url: URL, then: @escaping (PageWindow) -> Void) {
         NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { document, _, e in
             if let e { NSDocumentController.shared.presentError(e) }
-            guard let section, let page = document?.windowControllers.first as? PageWindow else { return }
+            guard let page = document?.windowControllers.first as? PageWindow else { return }
             page.window?.layoutIfNeeded()
-            page.editor.jump(toSection: section)
+            then(page)
         }
+    }
+
+    /// Opens a page where it says `words`.
+    private func open(_ url: URL, finding words: String?) { Self.open(url) { $0.show(words) } }
+    func show(_ words: String?) {
+        guard let words else { return }
+        let r = (editor.string as NSString).range(of: words, options: [.caseInsensitive, .diacriticInsensitive])
+        if r.location != NSNotFound { lastQuery = words; editor.reveal(r) }
     }
 
     func show(reading: Bool) {
@@ -164,9 +176,14 @@ final class PageWindow: NSWindowController, NSWindowDelegate, EditorDelegate {
 
     @objc func showPalette(_ sender: Any?) {
         if overlay is Palette { dismissOverlay(); return }
-        let palette = Palette(items: paletteItems(), footer: stats())
-        palette.placeholder = "Search pages, headings and commands"
-        present(palette)
+        let headings = editor.markdown.headings.map { h in
+            Palette.Item(title: h.title, detail: "Heading", symbol: "number", always: false) { [weak self] in
+                guard let self else { return }
+                self.editor.reveal(NSRange(location: h.location, length: 0), select: !self.editor.reading)
+            }
+        }
+        let commands = Command.all.filter(\.inPalette).map { $0.item($0.action == #selector(toggleReading) && editor.reading ? "Edit" : nil) }
+        present(Palette(current: articleURL, headings: headings, commands: commands, footer: stats()) { [weak self] in self?.open($0, finding: $1) })
     }
 
     private func stats() -> String {
@@ -175,22 +192,6 @@ final class PageWindow: NSWindowController, NSWindowDelegate, EditorDelegate {
         s.enumerateSubstrings(in: s.startIndex..., options: [.byWords, .substringNotRequired]) { _, _, _, _ in words += 1 }
         guard words > 0 else { return "" }
         return "\(words.formatted()) \(words == 1 ? "word" : "words") · \(max(1, Int((Double(words) / 238).rounded()))) min read"
-    }
-
-    private func paletteItems() -> [Palette.Item] {
-        let recents = NSDocumentController.shared.recentDocumentURLs.filter { $0 != articleURL }.map { url in
-            Palette.Item(title: url.deletingPathExtension().lastPathComponent, detail: (url.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath, symbol: "doc.text", always: true) { [weak self] in self?.open(url, at: nil) }
-        }
-        let headings = editor.markdown.headings.map { h in
-            Palette.Item(title: h.title, detail: "Heading", symbol: "number", always: false) { [weak self] in
-                guard let self else { return }
-                self.editor.reveal(NSRange(location: h.location, length: 0), select: !self.editor.reading)
-            }
-        }
-        let commands = Command.all.filter(\.inPalette).map { c in
-            Palette.Item(title: c.action == #selector(toggleReading) && editor.reading ? "Edit" : c.title, detail: "", symbol: c.symbol, keys: c.keys, always: true) { NSApp.sendAction(c.action, to: nil, from: nil) }
-        }
-        return Array(recents.prefix(4)) + commands + headings + recents.dropFirst(4).map { var r = $0; r.always = false; return r }
     }
 
     @objc func find(_ sender: Any?) {
