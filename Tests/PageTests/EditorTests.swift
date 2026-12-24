@@ -236,6 +236,48 @@ final class EditorTests: XCTestCase {
         XCTAssertEqual(attribute(.note, 3) as? String, "1", "a mark comes alive with its note")
     }
 
+    func press(_ s: String, _ code: UInt16, _ mods: NSEvent.ModifierFlags = []) {
+        let w = editor.window!
+        w.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: mods, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber,
+                                     context: nil, characters: s, charactersIgnoringModifiers: s, isARepeat: false, keyCode: code)!)
+    }
+
+    func testLinksFromTheKeyboard() {
+        let filler = String(repeating: "Words.\n\n", count: 150)
+        let text = "# T\n\nSee [it](#later) and[^1] or [no](#gone).\n\n" + filler + "## Later\n\n[Up](#t)\n\n" + filler + "[^1]: The note"
+        editor.load(text)
+        func at(_ s: String) -> Int { (text as NSString).range(of: s).location }
+        func chosen() -> String? { editor.chosenLink.map { (text as NSString).substring(with: $0) } }
+        // Writing: anywhere in the link, its address included.
+        for i in [at("[it]"), at("it]"), at("later)"), at(" and")] { caret(i); editor.followLink(nil); XCTAssertEqual(editor.selectedRange().location, at("## Later"), "\(i)") }
+        caret(at("See")); editor.followLink(nil)
+        XCTAssertEqual(editor.selectedRange().location, at("See")); XCTAssertEqual(window.titleText, "Put the cursor in a link to follow it")
+        // Reading: Tab walks, Return follows.
+        editor.window!.makeFirstResponder(editor)
+        window.show(reading: true); editor.scroll(.zero)
+        press("\t", 48); XCTAssertEqual(chosen(), "it"); XCTAssertNotNil(editor.manager.temporaryAttribute(.foregroundColor, atCharacterIndex: at("it]"), effectiveRange: nil))
+        press("\t", 48); XCTAssertEqual(chosen()?.contains("1"), true); press("\t", 48); XCTAssertEqual(chosen(), "no")
+        press("\u{19}", 48, .shift); press("\u{19}", 48, .shift); XCTAssertEqual(chosen(), "it")
+        press("\r", 36); XCTAssertNil(chosen()); XCTAssertTrue(editor.visibleRect.contains(editor.caretRect(at: at("## Later"))))
+        XCTAssertNil(editor.manager.temporaryAttribute(.foregroundColor, atCharacterIndex: at("it]"), effectiveRange: nil))
+        press("\t", 48); XCTAssertEqual(chosen(), "Up", "carries on from what's on screen")
+        press("\u{1b}", 53); XCTAssertNil(chosen()); XCTAssertFalse(Library.shared.window!.isVisible, "the link is let go first")
+        XCTAssertEqual(editor.string, text)
+    }
+
+    func testGoMenuAnswersItsKeys() throws {
+        final class Probe: NSObject { var got: [String] = []; @objc func hit(_ i: NSMenuItem) { got.append(i.title) } }
+        let old = NSApp.mainMenu; defer { NSApp.mainMenu = old }
+        AppDelegate().applicationWillFinishLaunching(Notification(name: NSApplication.willFinishLaunchingNotification))
+        let bar = try XCTUnwrap(NSApp.mainMenu), probe = Probe()
+        for i in try XCTUnwrap(bar.items.compactMap(\.submenu).first { $0.title == "Go" }).items { i.target = probe; i.action = #selector(Probe.hit(_:)) }
+        for (c, code, extra) in [("\u{F701}", 125, [.function, .numericPad]), ("\u{F700}", 126, [.function, .numericPad]), ("\r", 36, [])] as [(String, UInt16, NSEvent.ModifierFlags)] {
+            XCTAssertTrue(bar.performKeyEquivalent(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: extra.union([.command, .option]), timestamp: 0, windowNumber: 0,
+                                                                          context: nil, characters: c, charactersIgnoringModifiers: c, isARepeat: false, keyCode: code)!))
+        }
+        XCTAssertEqual(probe.got, ["Next Page", "Previous Page", "Follow Link"])
+    }
+
     func testLinkToAnotherPagesSection() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).standardizedFileURL
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -449,6 +491,7 @@ final class EditorTests: XCTestCase {
         window.showPalette(nil); shot("6-palette"); window.showPalette(nil)
         window.exportArticle(nil); shot("7-export")
         (w.contentView!.subviews.last as! Overlay).onClose()
+        w.makeFirstResponder(editor); window.show(reading: true); scroll(0); press("\t", 48); shot("K1-link"); window.show(reading: false)
         w.appearance = NSAppearance(named: .darkAqua)
         shot("8-dark")
         window.find(nil); shot("9-find")

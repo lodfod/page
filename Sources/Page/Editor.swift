@@ -6,6 +6,7 @@ protocol EditorDelegate: AnyObject {
     func editorDidChange()
     func open(_ url: URL, at section: String?)
     func flash(_ message: String)
+    func leave()
 }
 
 final class Editor: NSTextView, NSTextStorageDelegate {
@@ -30,7 +31,16 @@ final class Editor: NSTextView, NSTextStorageDelegate {
     }
 
     var reading = false {
-        didSet { isEditable = !reading; dismissMenus(); chosenImage = nil; refreshActive(); placeCaret() }
+        didSet { isEditable = !reading; dismissMenus(); chosenImage = nil; chosenLink = nil; refreshActive(); placeCaret() }
+    }
+    /// The link Tab has reached in reading mode.
+    private(set) var chosenLink: NSRange? {
+        didSet {
+            let all = NSRange(location: 0, length: storage.length)
+            for k in [NSAttributedString.Key.foregroundColor, .underlineColor] { manager.removeTemporaryAttribute(k, forCharacterRange: all) }
+            guard let r = chosenLink else { return }
+            manager.addTemporaryAttributes([.foregroundColor: NSColor.controlAccentColor, .underlineColor: NSColor.controlAccentColor], forCharacterRange: r)
+        }
     }
     var baseURL: URL? { owner?.articleURL?.deletingLastPathComponent() }
 
@@ -71,7 +81,7 @@ final class Editor: NSTextView, NSTextStorageDelegate {
     // MARK: Text
 
     func load(_ text: String) {
-        dismissMenus(); chosenImage = nil
+        dismissMenus(); chosenImage = nil; chosenLink = nil
         storage.replaceCharacters(in: NSRange(location: 0, length: storage.length), with: text)
         undoManager?.removeAllActions()
         setSelectedRange(NSRange(location: 0, length: 0))
@@ -213,7 +223,7 @@ final class Editor: NSTextView, NSTextStorageDelegate {
         DispatchQueue.main.async { self.placeCaret(); self.showImageBar() }
     }
 
-    @objc private func themeChanged() { dismissMenus(); chosenImage = nil; fitMeasure(); restyleAll(); placeCaret() }
+    @objc private func themeChanged() { dismissMenus(); chosenImage = nil; chosenLink = nil; fitMeasure(); restyleAll(); placeCaret() }
 
     // MARK: Geometry
 
@@ -289,6 +299,7 @@ final class Editor: NSTextView, NSTextStorageDelegate {
 
     override func mouseDown(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
+        chosenLink = nil
         if let i = character(at: p) {
             if reading || event.modifierFlags.contains(.command), let go = destination(at: i) { go(); return }
         }
@@ -337,6 +348,47 @@ final class Editor: NSTextView, NSTextStorageDelegate {
         if let id = a[.mention] as? String, let back = markdown.mention(ofNote: id) { return { [unowned self] in jump(to: back) } }
         if let target = a[.target] as? String { return { [unowned self] in follow(target) } }
         return nil
+    }
+
+    /// Everything a click would follow, in order.
+    private var links: [NSRange] {
+        var out: [NSRange] = []
+        for k in [NSAttributedString.Key.target, .note, .mention] {
+            storage.enumerateAttribute(k, in: NSRange(location: 0, length: storage.length)) { value, r, _ in if value != nil { out.append(r) } }
+        }
+        return out.sorted { $0.location < $1.location }
+    }
+
+    /// Tab moves through the links, starting from what's on screen.
+    private func stepLink(_ d: Int) {
+        let all = links, seen = visibleRect
+        guard !all.isEmpty else { owner?.flash("No links on this page"); return }
+        let next: Int
+        if let c = chosenLink, let i = all.firstIndex(of: c), seen.intersects(caretRect(at: c.location)) {
+            next = (i + d + all.count) % all.count
+        } else if d > 0 {
+            next = all.firstIndex { caretRect(at: $0.location).minY >= seen.minY } ?? 0
+        } else {
+            next = all.lastIndex { caretRect(at: $0.location).maxY <= seen.maxY } ?? all.count - 1
+        }
+        chosenLink = all[next]
+        if !seen.contains(caretRect(at: all[next].location)) { reveal(all[next], select: false) }
+        if let window { NSAccessibility.post(element: window, notification: .announcementRequested, userInfo: [.announcement: "Link, " + text(all[next])]) }
+    }
+
+    /// Follows the link Tab has reached, or the one the caret is in.
+    @objc func followLink(_ sender: Any?) {
+        if reading {
+            guard let r = chosenLink, let go = destination(at: r.location) else { owner?.flash("Press Tab to choose a link"); return }
+            chosenLink = nil; go(); return
+        }
+        let at = selectedRange().location
+        // The caret may be in the address, or just past the end.
+        let span = enclosing(selectedRange()) { switch $0.kind { case .link, .note: return true; default: return false } }
+        for i in [span?.inner.location, at, at - 1].compactMap({ $0 }) where i >= 0 && i < storage.length {
+            if let go = destination(at: i) { go(); return }
+        }
+        owner?.flash("Put the cursor in a link to follow it")
     }
 
     private func jump(to location: Int) { reveal(NSRange(location: location, length: 0), select: !reading) }
@@ -394,6 +446,9 @@ final class Editor: NSTextView, NSTextStorageDelegate {
         case "G": scrollToEndOfDocument(nil)
         default:
             switch event.keyCode {
+            case 48: stepLink(event.modifierFlags.contains(.shift) ? -1 : 1)
+            case 36 where chosenLink != nil, 76 where chosenLink != nil: followLink(nil)
+            case 53: if chosenLink != nil { chosenLink = nil } else if !event.isARepeat { owner?.leave() }
             case 125: scrollBy(80)
             case 126: scrollBy(-80)
             case 49: page(event.modifierFlags.contains(.shift) ? -1 : 1)

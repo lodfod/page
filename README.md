@@ -18,9 +18,11 @@ swift test
 
 | Key | Does |
 |---|---|
-| ⇧⌘O | Library |
+| Esc or ⇧⌘O | Back to the library |
+| ⌥⌘↓ ⌥⌘↑ | Next and previous page |
 | ⌘K | Search everything, from anywhere |
-| ⇧⌘R | Reading mode (then J, K, Space, G) |
+| ⇧⌘R | Reading mode (then J, K, Space, G; Tab and Return for links) |
+| ⌥⌘↩ | Follow the link the cursor is in |
 | ⌘F | Find; ↑ and ↓ step through matches |
 | ⌘B ⌘I ⌘E ⌘L | Bold, italic, code, link |
 | ⌘1 ⌘2 ⌘3 ⌘0 | Title, heading, subheading, body |
@@ -34,6 +36,8 @@ swift test
 | ⌘+ ⌘− | Text size |
 
 The first line of a blank page becomes its title. Return starts a new paragraph; ⇧Return breaks the line. Tab indents lists, and moves from the title to the text. ⌘-click follows a link; in reading mode a plain click does.
+
+Esc closes whatever is open first, such as a menu, then the page. Next and previous follow the order of the library, within the folder you were looking at, and the page keeps its window.
 
 ## Search
 

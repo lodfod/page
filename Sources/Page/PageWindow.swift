@@ -118,11 +118,41 @@ final class PageWindow: NSWindowController, NSWindowDelegate, EditorDelegate {
             if FileManager.default.fileExists(atPath: url.path) { NSWorkspace.shared.activateFileViewerSelecting([url]) } else { flash("\(url.lastPathComponent) isn’t there") }
             return
         }
-        Self.open(url) { page in if let section { page.editor.jump(toSection: section) } }
+        let reading = editor.reading
+        Self.open(url) { page in
+            if reading { page.show(reading: true) }
+            if let section { page.editor.jump(toSection: section) }
+        }
+    }
+
+    // MARK: Going places
+
+    /// Back to the library, in the same spot.
+    func leave() {
+        Library.shared.show(at: window?.frame)
+        article?.putAway()
+    }
+
+    @objc func nextPage(_ sender: Any?) { turn(1) }
+    @objc func previousPage(_ sender: Any?) { turn(-1) }
+
+    /// Swaps this page for its neighbour in the library.
+    private func turn(_ d: Int) {
+        guard let file = articleURL, let (pages, i) = Library.shared.order(around: file) else { flash("Only pages in your library have a next one"); return }
+        guard pages.indices.contains(i + d) else { flash(d > 0 ? "That’s the last page" : "That’s the first page"); return }
+        let next = pages[i + d], reading = editor.reading
+        // One that's already open keeps its own place.
+        if NSDocumentController.shared.document(for: next) == nil { Document.place = window?.frame }
+        Self.open(next) { [weak self] page in
+            guard let self, page !== self else { return }
+            if reading { page.show(reading: true) }
+            self.article?.putAway()
+        }
     }
 
     private static func open(_ url: URL, then: @escaping (PageWindow) -> Void) {
         NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { document, _, e in
+            Document.place = nil
             if let e { NSDocumentController.shared.presentError(e) }
             guard let page = document?.windowControllers.first as? PageWindow else { return }
             page.window?.layoutIfNeeded()

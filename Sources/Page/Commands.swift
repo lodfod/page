@@ -13,12 +13,14 @@ struct Command {
     var keys: String {
         guard !key.isEmpty else { return "" }
         return (mods.contains(.control) ? "⌃" : "") + (mods.contains(.option) ? "⌥" : "") + (mods.contains(.shift) ? "⇧" : "")
-            + (mods.contains(.command) ? "⌘" : "") + (key == "\r" ? "↩" : key.uppercased())
+            + (mods.contains(.command) ? "⌘" : "") + (["\r": "↩", Self.up: "↑", Self.down: "↓"][key] ?? key.uppercased())
     }
 
     func item(_ name: String? = nil) -> Palette.Item {
         Palette.Item(title: name ?? title, detail: "", symbol: symbol, keys: keys, always: true) { [action] in NSApp.sendAction(action, to: nil, from: nil) }
     }
+
+    static let up = "\u{F700}", down = "\u{F701}"
 
     static let all: [Command] = [
         Command("File", "New", "n", .command, #selector(NSDocumentController.newDocument(_:)), "square.and.pencil"),
@@ -58,6 +60,10 @@ struct Command {
         Command("Format", "Quote", "'", .command, #selector(Editor.blockQuote(_:)), "text.quote"),
         Command("Format", "Join Wrapped Lines", "", .command, #selector(Editor.unwrap(_:)), "arrow.right.to.line"),
 
+        Command("Go", "Next Page", down, [.command, .option], #selector(PageWindow.nextPage(_:)), "arrow.down"),
+        Command("Go", "Previous Page", up, [.command, .option], #selector(PageWindow.previousPage(_:)), "arrow.up"),
+        Command("Go", "Follow Link", "\r", [.command, .option], #selector(Editor.followLink(_:)), "arrow.up.forward"),
+
         Command("View", "Larger Text", "+", .command, #selector(PageWindow.bigger(_:)), "plus.magnifyingglass"),
         Command("View", "Smaller Text", "-", .command, #selector(PageWindow.smaller(_:)), "minus.magnifyingglass"),
         Command("View", "Actual Size", "0", [.command, .option], #selector(PageWindow.actualSize(_:)), "1.magnifyingglass"),
@@ -73,9 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationOpenUntitledFile(_ app: NSApplication) -> Bool { showLibrary(nil); return true }
 
     @objc func showLibrary(_ sender: Any?) {
-        let page = NSApp.keyWindow?.windowController as? PageWindow
-        Library.shared.show(at: page?.window?.frame)
-        (page?.document as? Document)?.putAway()
+        if let page = NSApp.keyWindow?.windowController as? PageWindow { page.leave() } else { Library.shared.show(at: nil) }
     }
     /// Reached only when no window is there to answer.
     @objc func showPalette(_ sender: Any?) { showLibrary(nil); Library.shared.showPalette(nil) }
@@ -118,6 +122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let plus = item("Larger Text", #selector(PageWindow.bigger(_:)), "=")
         plus.isHidden = true; plus.allowsKeyEquivalentWhenHidden = true
         view.addItem(plus)
+        _ = submenu("Go", commands("Go"))
         NSApp.windowsMenu = submenu("Window", [item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"), item("Zoom", #selector(NSWindow.performZoom(_:)))])
         return bar
     }

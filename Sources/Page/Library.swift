@@ -31,6 +31,7 @@ final class Library: NSWindowController, NSTextFieldDelegate, NSWindowDelegate {
     private lazy var choose = PillButton("Choose folder  ↩") { [weak self] in self?.chooseFolder() }
     private(set) var articles: [Article] = []
     private(set) var overlay: Overlay?
+    private var trail: [URL] = []            // pages being turned through
     private var generation = 0
     private var scanned = false
     private var top: NSLayoutConstraint!, tall: NSLayoutConstraint!
@@ -95,6 +96,7 @@ final class Library: NSWindowController, NSTextFieldDelegate, NSWindowDelegate {
     // MARK: Showing
 
     func show(at frame: NSRect?) {
+        trail = []
         if let frame, visibleFrame == nil { window?.setFrame(frame, display: false) }
         dismissOverlay()
         field.stringValue = ""
@@ -194,6 +196,21 @@ final class Library: NSWindowController, NSTextFieldDelegate, NSWindowDelegate {
         return String(file.path.dropFirst(root.count + 1))
     }
     private func holds(_ folder: String, _ a: Article) -> Bool { folder.isEmpty || Self.path(a.file).hasPrefix(folder + "/") }
+
+    /// The pages in the order the library lists them, and where this one is.
+    func order(around file: URL) -> (pages: [URL], index: Int)? {
+        let file = file.standardizedFileURL
+        func place(_ pages: [URL]) -> (pages: [URL], index: Int)? { pages.firstIndex(of: file).map { (pages, $0) } }
+        trail.removeAll { $0 != file && !FileManager.default.fileExists(atPath: $0.path) }
+        // Kept while turning pages: saving one would otherwise move it to the top.
+        if let known = place(trail) { return known }
+        if let folder = Self.folder, !articles.contains(where: { $0.file == file }) { articles = Shelf.scan(folder, known: articles); scanned = true; update() }
+        for folder in [scope, ""] {
+            let here = articles.filter { holds(folder, $0) }.map(\.file), pinned = here.filter(Pins.contains)
+            if let found = place(pinned + here.filter { !pinned.contains($0) }) { trail = found.pages; return found }
+        }
+        return nil
+    }
 
     /// The way back up, then the folders inside this one.
     private func folders() -> [Feed.Folder] {

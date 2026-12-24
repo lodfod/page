@@ -20,8 +20,11 @@ final class Document: NSDocument {
         c.show(reading: false)
     }
 
+    /// Where the next page to open should go, when it takes over from another.
+    static var place: NSRect?
+
     override func showWindows() {
-        let frame = Library.shared.visibleFrame
+        let frame = Library.shared.visibleFrame ?? Self.place
         if let frame { page?.shouldCascadeWindows = false; page?.window?.setFrame(frame, display: false) }
         super.showWindows()
         if let frame { page?.window?.setFrame(frame, display: true); Library.shared.window?.orderOut(nil) }

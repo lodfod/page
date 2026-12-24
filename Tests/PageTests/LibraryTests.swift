@@ -72,6 +72,61 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: dir.appendingPathComponent("a.md"), encoding: .utf8), "# Hello\n\ntext more")
     }
 
+    func front() -> PageWindow? { NSDocumentController.shared.documents.last?.windowControllers.first as? PageWindow }
+    func escape(_ w: NSWindow, again: Bool = false) {
+        w.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber,
+                                     context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: again, keyCode: 53)!)
+    }
+
+    func testEscapeReturnsToTheLibrary() throws {
+        try write("a.md", "# Hello\n\ntext", daysAgo: 0)
+        library.show(at: NSRect(x: 100, y: 100, width: 900, height: 700)); load()
+        for reading in [false, true] {
+            press(#selector(NSResponder.insertNewline(_:))); settle()
+            let page = try XCTUnwrap(front()), w = page.window!
+            w.makeFirstResponder(page.editor)
+            if !reading {
+                page.editor.insertText("\n\n", replacementRange: NSRange(location: 13, length: 0)); page.editor.setSelectedRange(NSRange(location: 15, length: 0))
+                page.editor.insertText("/", replacementRange: page.editor.selectedRange())
+                XCTAssertNotNil(page.editor.slash)
+                escape(w); XCTAssertNil(page.editor.slash); XCTAssertFalse(library.window!.isVisible, "the menu closes first")
+                page.editor.insertText("", replacementRange: NSRange(location: 13, length: 3))
+                page.editor.insertText(" more", replacementRange: NSRange(location: 13, length: 0))
+            }
+            page.show(reading: reading)
+            escape(w); settle(1)
+            XCTAssertTrue(library.window!.isVisible); XCTAssertTrue(NSDocumentController.shared.documents.isEmpty)
+            XCTAssertEqual(try String(contentsOf: dir.appendingPathComponent("a.md"), encoding: .utf8), "# Hello\n\ntext more")
+        }
+    }
+
+    func testTurningPages() throws {
+        for (i, n) in ["a", "b", "c"].enumerated() { try write("\(n).md", "# \(n)", daysAgo: Double(i + 1)) }
+        try write("Travel/t.md", "# t", daysAgo: 9)
+        Pins.toggle(dir.appendingPathComponent("c.md")); defer { Pins.all = [] }
+        library.show(at: NSRect(x: 100, y: 100, width: 900, height: 700)); load()
+        XCTAssertEqual(library.feed.titles, ["c", "a", "b", "t"])
+        press(#selector(NSResponder.insertNewline(_:))); settle()
+        func name() -> String? {
+            XCTAssertEqual(NSDocumentController.shared.documents.count, 1, "one takes over from the other")
+            return front()?.articleURL?.deletingPathExtension().lastPathComponent
+        }
+        let frame = front()!.window!.frame
+        front()!.previousPage(nil); settle(0.3); XCTAssertEqual(name(), "c"); XCTAssertEqual(front()!.titleText, "That’s the first page")
+        front()!.nextPage(nil); settle(); XCTAssertEqual(name(), "a"); XCTAssertEqual(front()!.window!.frame, frame)
+        front()!.nextPage(nil); settle(); XCTAssertEqual(name(), "b")
+        // An edit makes b the newest, but the order holds while turning.
+        front()!.editor.insertText("!", replacementRange: NSRange(location: 3, length: 0)); front()!.show(reading: true)
+        front()!.nextPage(nil); settle(1); XCTAssertEqual(name(), "t"); XCTAssertTrue(front()!.editor.reading)
+        XCTAssertEqual(try String(contentsOf: dir.appendingPathComponent("b.md"), encoding: .utf8), "# b!")
+        front()!.nextPage(nil); settle(0.3); XCTAssertEqual(front()!.titleText, "That’s the last page")
+        front()!.previousPage(nil); settle(); XCTAssertEqual(name(), "b"); front()!.previousPage(nil); settle(); XCTAssertEqual(name(), "a")
+        // Inside a folder, only that folder.
+        front()!.leave(); settle(1); library.look(in: "Travel"); press(#selector(NSResponder.insertNewline(_:))); settle()
+        front()!.previousPage(nil); settle(0.3); XCTAssertEqual(name(), "t"); XCTAssertEqual(front()!.titleText, "That’s the first page")
+        library.look(in: "")
+    }
+
     func testUnsavedPageIsNeverClosed() {
         Library.folder = nil   // nowhere to put it
         let doc = try! NSDocumentController.shared.openUntitledDocumentAndDisplay(true) as! Document

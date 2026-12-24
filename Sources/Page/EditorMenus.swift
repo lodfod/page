@@ -312,6 +312,11 @@ extension Editor {
             default: return false
             }
         }
+        if s == #selector(cancelOperation(_:)), bar.superview == nil {
+            // Nothing left to close but the page. Holding the key down only closes the menu.
+            if let e = NSApp.currentEvent, e.type == .keyDown, e.isARepeat { return true }
+            owner?.leave(); return true
+        }
         if s == #selector(cancelOperation(_:)) || s == #selector(complete(_:)) { dismissMenus(); return true }
         return false
     }
