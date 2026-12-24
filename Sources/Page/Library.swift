@@ -11,6 +11,11 @@ final class Library: NSWindowController, NSTextFieldDelegate, NSWindowDelegate {
         set { UserDefaults.standard.set(newValue?.path, forKey: "library") }
     }
 
+    /// The folder being looked at, relative to the library. Empty is all of it.
+    private(set) var scope = ""
+    /// Where new pages go.
+    var home: URL? { Self.folder.map { scope.isEmpty ? $0 : $0.appendingPathComponent(scope) } }
+
     let field = Overlay.field(27)
     let feed = Feed()
     private let scroll = NSScrollView()
@@ -57,6 +62,8 @@ final class Library: NSWindowController, NSTextFieldDelegate, NSWindowDelegate {
         field.setAccessibilityLabel(prompt)
         top = field.topAnchor.constraint(equalTo: page.topAnchor, constant: 70); tall = field.heightAnchor.constraint(equalToConstant: 40)
         feed.onOpen = { [weak self] in self?.open($0) }
+        feed.onFolder = { [weak self] in self?.look(in: $0) }
+        feed.onPin = { [weak self] in Pins.toggle($0); self?.update() }
         scroll.documentView = feed
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true; scroll.scrollerStyle = .overlay; scroll.autohidesScrollers = true
@@ -138,10 +145,50 @@ final class Library: NSWindowController, NSTextFieldDelegate, NSWindowDelegate {
             top.constant = blank ? 86 : 70; tall.constant = blank ? 0 : 40
             focus()
         }
-        let q = query
-        let titled = q.isEmpty ? articles : articles.filter { $0.title.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
-        let rest = q.isEmpty ? [] : articles.filter { a in a.matches(q) && !titled.contains { $0.file == a.file } }
-        feed.show(titled + rest, grouped: q.isEmpty, create: q.isEmpty && !articles.isEmpty ? nil : q, root: Self.folder)
+        if !scope.isEmpty, scanned, !articles.contains(where: { holds(scope, $0) }) { scope = "" }
+        let q = query, here = articles.filter { holds(scope, $0) }, pins = q.isEmpty ? Pins.all : []
+        let titled = q.isEmpty ? here.filter { !pins.contains(Self.path($0.file)) } : here.filter { $0.title.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+        let rest = q.isEmpty ? [] : here.filter { a in a.matches(q) && !titled.contains { $0.file == a.file } }
+        feed.show(titled + rest, pinned: here.filter { pins.contains(Self.path($0.file)) }, folders: folders(), grouped: q.isEmpty, create: q.isEmpty && !articles.isEmpty ? nil : q, root: Self.folder)
+    }
+
+    // MARK: Folders
+
+    /// Where a file is, relative to the library.
+    static func path(_ file: URL) -> String {
+        guard let root = folder?.standardizedFileURL.path, file.path.hasPrefix(root + "/") else { return "" }
+        return String(file.path.dropFirst(root.count + 1))
+    }
+    private func holds(_ folder: String, _ a: Article) -> Bool { folder.isEmpty || Self.path(a.file).hasPrefix(folder + "/") }
+
+    /// The way back up, then the folders inside this one.
+    private func folders() -> [Feed.Folder] {
+        let depth = scope.isEmpty ? 0 : scope.split(separator: "/").count
+        let inside = Set(articles.filter { holds(scope, $0) }.compactMap { a -> String? in
+            let parts = Self.path(a.file).split(separator: "/")
+            return parts.count > depth + 1 ? parts.prefix(depth + 1).joined(separator: "/") : nil
+        }).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        guard depth > 0 || !inside.isEmpty else { return [] }
+        let above = (0...depth).map { scope.split(separator: "/").prefix($0).joined(separator: "/") }
+        return (above + inside).map { Feed.Folder(path: $0, isCurrent: $0 == scope) }
+    }
+
+    func look(in folder: String) {
+        scope = folder
+        feed.clear(); update()
+        scroll.contentView.scroll(to: .zero)
+    }
+
+    /// ← and → walk the folder names from left to right.
+    private func step(_ d: Int) {
+        let all = folders()
+        guard let i = all.firstIndex(where: \.isCurrent), all.indices.contains(i + d) else { return }
+        look(in: all[i + d].path)
+    }
+
+    @objc func pinPage(_ sender: Any?) {
+        guard let a = feed.picked else { NSSound.beep(); return }
+        Pins.toggle(a.file); update()
     }
 
     // MARK: Doing
@@ -150,13 +197,13 @@ final class Library: NSWindowController, NSTextFieldDelegate, NSWindowDelegate {
         switch entry {
         case let .article(a): display(a.file)
         case let .create(title): create(title)
-        case .header: break
+        case .header, .folders: break
         }
     }
 
     private func create(_ title: String) {
         guard !title.isEmpty else { NSDocumentController.shared.newDocument(nil); return }
-        guard let folder = Self.folder else { return }
+        guard let folder = home else { return }
         do { display(try Shelf.create(title, in: folder), writing: true) } catch { NSDocumentController.shared.presentError(error) }
     }
 
@@ -188,9 +235,9 @@ final class Library: NSWindowController, NSTextFieldDelegate, NSWindowDelegate {
         guard Self.folder != nil else { chooseFolder { self.importFiles() }; return }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true; panel.canChooseFiles = true; panel.allowsMultipleSelection = true
-        panel.allowedContentTypes = Shelf.extensions.compactMap { UTType(filenameExtension: $0) }
+        panel.allowedContentTypes = Importer.choosable.compactMap { UTType(filenameExtension: $0) }
         panel.prompt = "Import"
-        panel.message = "Choose Markdown files or folders to copy into your library, with their images."
+        panel.message = "Choose pages, folders or exports from Notion, Obsidian or Medium. They’re copied into your library."
         panel.beginSheetModal(for: window) { if $0 == .OK { self.bring(panel.urls) } }
     }
 
@@ -217,7 +264,7 @@ final class Library: NSWindowController, NSTextFieldDelegate, NSWindowDelegate {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.canCreateDirectories = true
         panel.prompt = "Choose"
-        panel.message = "Page shows the Markdown files in this folder. They stay where they are."
+        panel.message = "Page shows the Markdown and text files in this folder. They stay where they are."
         panel.directoryURL = Self.folder
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url else { return }
@@ -244,7 +291,10 @@ final class Library: NSWindowController, NSTextFieldDelegate, NSWindowDelegate {
         case #selector(scrollPageDown(_:)), #selector(NSResponder.pageDown(_:)): feed.move(5)
         case #selector(scrollPageUp(_:)), #selector(NSResponder.pageUp(_:)): feed.move(-5)
         case #selector(insertNewline(_:)): if let e = feed.current { open(e) }
-        case #selector(cancelOperation(_:)): field.stringValue = ""; feed.clear(); update()
+        case #selector(moveLeft(_:)) where field.stringValue.isEmpty: step(-1)
+        case #selector(moveRight(_:)) where field.stringValue.isEmpty: step(1)
+        case #selector(cancelOperation(_:)):
+            if field.stringValue.isEmpty { look(in: "") } else { field.stringValue = ""; feed.clear(); update() }
         default: return false
         }
         return true
@@ -268,14 +318,53 @@ private final class SearchText: NSTextView {
     override var acceptableDragTypes: [NSPasteboard.PasteboardType] { [] }
 }
 
+/// Pages kept at the top of the library. Remembered by the app, so the files stay untouched.
+enum Pins {
+    private static var saved: [String: [String]] {
+        get { UserDefaults.standard.dictionary(forKey: "pins") as? [String: [String]] ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: "pins") }
+    }
+    static var all: Set<String> {
+        get { Set(saved[Library.folder?.standardizedFileURL.path ?? ""] ?? []) }
+        set { if let f = Library.folder?.standardizedFileURL.path { saved[f] = newValue.isEmpty ? nil : newValue.sorted() } }
+    }
+
+    static func contains(_ file: URL) -> Bool { all.contains(Library.path(file.standardizedFileURL)) }
+    /// Whether the page is pinned now, or nil if it isn't in the library.
+    @discardableResult static func toggle(_ file: URL) -> Bool? {
+        let path = Library.path(file.standardizedFileURL)
+        guard !path.isEmpty else { return nil }
+        if all.remove(path) != nil { return false }
+        all.insert(path)
+        return true
+    }
+    /// Follows a page that was renamed or moved.
+    static func follow(_ old: URL, to new: URL) {
+        guard contains(old), !FileManager.default.fileExists(atPath: old.path) else { return }
+        toggle(old)
+        if !contains(new) { toggle(new) }
+    }
+}
+
 /// Titles, first lines and pictures, drawn directly so thousands of files stay light.
 final class Feed: NSView {
-    enum Entry { case header(String), article(Article), create(String) }
+    enum Entry { case folders, header(String), article(Article), create(String) }
+    struct Folder: Equatable {
+        var path: String, isCurrent: Bool
+        var name: String { path.isEmpty ? "All" : (path as NSString).lastPathComponent }
+    }
     private struct Row { var entry: Entry; var y: CGFloat = 0; var height: CGFloat = 0 }
     static let measure: CGFloat = 680
     private static let thumb = NSSize(width: 116, height: 80), pad: CGFloat = 16
 
     var onOpen: (Entry) -> Void = { _ in }
+    var onFolder: (String) -> Void = { _ in }
+    var onPin: (URL) -> Void = { _ in }
+    private(set) var folders: [Folder] = []
+    private var places: [NSRect] = []        // where the folder names are
+    private var hoveredFolder: Int?
+    private var overPin = false
+    private var pinned = Set<URL>()
     private var rows: [Row] = []
     private var choices: [Int] = []          // rows that can be selected
     private var root: URL?
@@ -294,14 +383,24 @@ final class Feed: NSView {
     @objc private func redraw() { needsDisplay = true }
 
     var current: Entry? { choices.isEmpty ? nil : rows[choices[marked ?? 0]].entry }
-    func clear() { marked = nil; hovered = nil; needsDisplay = true }
-    var titles: [String] {
-        rows.compactMap { switch $0.entry { case let .article(a): return a.title; case let .create(t): return "+" + t; case .header: return nil } }
+    /// The page the arrow keys or pointer are on.
+    var picked: Article? {
+        guard let i = marked ?? hovered, choices.indices.contains(i), case let .article(a) = rows[choices[i]].entry else { return nil }
+        return a
     }
+    func clear() { marked = nil; unhover() }
+    private func unhover() { hovered = nil; hoveredFolder = nil; overPin = false; needsDisplay = true }
+    var titles: [String] {
+        rows.compactMap { switch $0.entry { case let .article(a): return a.title; case let .create(t): return "+" + t; case .header, .folders: return nil } }
+    }
+    var headers: [String] { rows.compactMap { if case let .header(t) = $0.entry { return t }; return nil } }
 
-    func show(_ articles: [Article], grouped: Bool, create: String?, root: URL?) {
+    func show(_ articles: [Article], pinned: [Article] = [], folders: [Folder] = [], grouped: Bool, create: String?, root: URL?) {
         self.root = root
-        rows = []
+        self.folders = folders
+        self.pinned = Pins.all.isEmpty ? [] : Set((articles + pinned).map(\.file).filter(Pins.contains))
+        rows = folders.isEmpty ? [] : [Row(entry: .folders)]
+        if !pinned.isEmpty { rows.append(Row(entry: .header("Pinned"))); rows += pinned.map { Row(entry: .article($0)) } }
         var last = ""
         for a in articles {
             let group = Self.group(a.modified)
@@ -309,9 +408,9 @@ final class Feed: NSView {
             rows.append(Row(entry: .article(a)))
         }
         if let create { rows.append(Row(entry: .create(create))) }
-        choices = rows.indices.filter { if case .header = rows[$0].entry { return false }; return true }
+        choices = rows.indices.filter { switch rows[$0].entry { case .header, .folders: return false; default: return true } }
         marked = choices.isEmpty ? nil : marked.map { min($0, choices.count - 1) }
-        hovered = nil
+        unhover()
         arrange()
     }
 
@@ -348,6 +447,7 @@ final class Feed: NSView {
         for i in rows.indices {
             rows[i].y = y
             switch rows[i].entry {
+            case .folders: placeFolders(); rows[i].height = (places.last?.maxY ?? 0) + 4
             case .header: rows[i].height = 48
             case .create: rows[i].height = 58
             case let .article(a):
@@ -362,6 +462,18 @@ final class Feed: NSView {
         window?.invalidateCursorRects(for: self)
     }
 
+    private static let small = NSFont.systemFont(ofSize: 13, weight: .medium)
+    private func placeFolders() {
+        let c = column
+        var x = c.minX, y: CGFloat = 8
+        places = folders.map { f in
+            let w = min(ceil((f.name as NSString).size(withAttributes: [.font: Self.small]).width), c.width)
+            if x > c.minX, x + w > c.maxX { x = c.minX; y += 26 }
+            defer { x += w + 18 }
+            return NSRect(x: x, y: y, width: w, height: 18)
+        }
+    }
+
     override func setFrameSize(_ size: NSSize) {
         let changed = size.width != frame.width
         super.setFrameSize(NSSize(width: size.width, height: frame.height))
@@ -373,15 +485,15 @@ final class Feed: NSView {
     func move(_ d: Int) {
         guard !choices.isEmpty else { return }
         let next = marked.map { min(max($0 + d, 0), choices.count - 1) } ?? 0
-        marked = next; hovered = nil
+        marked = next; unhover()
         let i = choices[next], row = rows[i]
         // Bring the group's heading along when moving up into its first article.
-        let top = i > 0 && !choices.contains(i - 1) ? rows[i - 1].y : row.y
+        let top = next == 0 ? 0 : i > 0 && !choices.contains(i - 1) ? rows[i - 1].y : row.y
         scrollToVisible(NSRect(x: 0, y: top, width: 1, height: row.y + row.height - top + 20))
         needsDisplay = true
         if let window {
             let name: String
-            switch row.entry { case let .article(a): name = a.title; case let .create(t): name = "New page \(t)"; case let .header(t): name = t }
+            switch row.entry { case let .article(a): name = a.title; case let .create(t): name = "New page \(t)"; case let .header(t): name = t; case .folders: name = "" }
             NSAccessibility.post(element: window, notification: .announcementRequested, userInfo: [.announcement: name])
         }
     }
@@ -397,12 +509,52 @@ final class Feed: NSView {
         return NSRect(x: column.minX - 18, y: row.y, width: w + 36, height: row.height)
     }
     private static func create(_ title: String) -> String { title.isEmpty ? "+ New page…" : "+ New page “\(title)”…" }
-    override func resetCursorRects() { for i in choices { addCursorRect(target(rows[i]), cursor: .pointingHand) } }
-    override func mouseMoved(with e: NSEvent) { let i = choice(at: e); if i != hovered { hovered = i; needsDisplay = true } }
-    override func mouseExited(with e: NSEvent) { hovered = nil; needsDisplay = true }
+    override func resetCursorRects() {
+        for i in choices { addCursorRect(target(rows[i]), cursor: .pointingHand) }
+        if !folders.isEmpty { for r in places { addCursorRect(Self.around(r), cursor: .pointingHand) } }
+    }
+    private static func around(_ r: NSRect) -> NSRect { r.insetBy(dx: -8, dy: -4) }
+    private func folder(at e: NSEvent) -> Int? {
+        let p = convert(e.locationInWindow, from: nil)
+        return folders.isEmpty ? nil : places.firstIndex { Self.around($0).contains(p) }
+    }
+    private func isOnPin(_ e: NSEvent, _ choice: Int?) -> Bool {
+        guard let choice, let r = pinSpot(rows[choices[choice]]) else { return false }
+        return r.insetBy(dx: -5, dy: -6).contains(convert(e.locationInWindow, from: nil))
+    }
+    /// “Pin” ends the last line of the page under the pointer.
+    private func pinSpot(_ row: Row) -> NSRect? {
+        guard case let .article(a) = row.entry else { return nil }
+        let m = meta(a), font = NSFont.systemFont(ofSize: 12.5)
+        func width(_ s: String) -> CGFloat { ceil((s as NSString).size(withAttributes: [.font: font]).width) }
+        let word = width(pinned.contains(a.file) ? "Unpin" : "Pin"), y = row.y + Self.pad + 30 + (a.excerpt.isEmpty ? 0 : excerptHeight(a) + 4) + 5
+        return NSRect(x: column.minX + min(m.isEmpty ? 0 : width(m + " · "), textWidth(a) - word), y: y, width: word + 2, height: 18)
+    }
+    override func mouseMoved(with e: NSEvent) {
+        let i = choice(at: e), f = folder(at: e), pin = isOnPin(e, i)
+        if i != hovered || f != hoveredFolder || pin != overPin { hovered = i; hoveredFolder = f; overPin = pin; needsDisplay = true }
+    }
+    override func mouseExited(with e: NSEvent) { unhover() }
     // Rows move under a still pointer; the next mouse movement picks the row again.
-    override func scrollWheel(with e: NSEvent) { if hovered != nil { hovered = nil; needsDisplay = true }; super.scrollWheel(with: e) }
-    override func mouseDown(with e: NSEvent) { if let i = choice(at: e) { onOpen(rows[choices[i]].entry) } }
+    override func scrollWheel(with e: NSEvent) { if hovered != nil || hoveredFolder != nil { unhover() }; super.scrollWheel(with: e) }
+    override func mouseDown(with e: NSEvent) {
+        if let f = folder(at: e) { onFolder(folders[f].path); return }
+        guard let i = choice(at: e) else { return }
+        if case let .article(a) = rows[choices[i]].entry, isOnPin(e, i) { onPin(a.file) } else { onOpen(rows[choices[i]].entry) }
+    }
+
+    override func menu(for e: NSEvent) -> NSMenu? {
+        guard let i = choice(at: e), case let .article(a) = rows[choices[i]].entry else { return nil }
+        let menu = NSMenu()
+        for (title, action) in [(pinned.contains(a.file) ? "Unpin" : "Pin", #selector(pin(_:))), ("Show in Finder", #selector(showInFinder(_:)))] {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self; item.representedObject = a.file
+            menu.addItem(item)
+        }
+        return menu
+    }
+    @objc private func pin(_ sender: NSMenuItem) { if let f = sender.representedObject as? URL { onPin(f) } }
+    @objc private func showInFinder(_ sender: NSMenuItem) { if let f = sender.representedObject as? URL { NSWorkspace.shared.activateFileViewerSelecting([f]) } }
 
     // MARK: Drawing
 
@@ -419,6 +571,10 @@ final class Feed: NSView {
             }
             var y = row.y + Self.pad
             switch row.entry {
+            case .folders:
+                for (n, f) in folders.enumerated() {
+                    text(f.name, Self.small, f.isCurrent ? Theme.ink : n == hoveredFolder ? Theme.muted : Theme.faint, places[n].offsetBy(dx: 0, dy: row.y))
+                }
             case let .header(t):
                 text(t, .systemFont(ofSize: 12.5, weight: .medium), Theme.faint, NSRect(x: c.minX, y: row.y + 22, width: c.width, height: 18))
             case let .create(t):
@@ -433,6 +589,10 @@ final class Feed: NSView {
                     y += h + 4
                 }
                 text(meta(a), .systemFont(ofSize: 12.5), i == over ? Theme.muted : Theme.faint, NSRect(x: c.minX, y: y + 5, width: w, height: 18))
+                if i == over, let r = pinSpot(row) {
+                    if !meta(a).isEmpty { text("·", .systemFont(ofSize: 12.5), Theme.muted, NSRect(x: r.minX - 7, y: r.minY, width: 8, height: 18)) }
+                    text(pinned.contains(a.file) ? "Unpin" : "Pin", .systemFont(ofSize: 12.5), overPin ? Theme.ink : Theme.muted, r)
+                }
                 if let image = a.image {
                     draw(image, NSRect(x: c.maxX - Self.thumb.width, y: row.y + Self.pad + 3, width: Self.thumb.width, height: Self.thumb.height))
                 }

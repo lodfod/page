@@ -443,6 +443,19 @@ public struct Markdown {
 
     public var images: [Image] { lines.flatMap { Self.images(in: spans(for: $0)) } }
 
+    /// Everything that leads somewhere, images included.
+    public var links: [(url: String, destination: NSRange)] {
+        func find(_ spans: [Span]) -> [(String, NSRange)] {
+            spans.flatMap { s -> [(String, NSRange)] in
+                switch s.kind {
+                case let .image(_, url), let .link(url): return (s.destination.map { [(url, $0)] } ?? []) + find(s.children)
+                default: return find(s.children)
+                }
+            }
+        }
+        return lines.flatMap { find(spans(for: $0)) }
+    }
+
     /// True when a line holds images and nothing else, so its alt text reads as a caption.
     public func isFigure(_ line: Line, _ spans: [Span]) -> Bool {
         guard !Self.images(in: spans).isEmpty else { return false }

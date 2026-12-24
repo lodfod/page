@@ -47,7 +47,7 @@ final class LibraryTests: XCTestCase {
         try write("a.md", "# Old\n\nabout trams", daysAgo: 40)
         try write("Travel/b.md", "# New\n\nabout boats", daysAgo: 0)
         try write("c.md", "# Trams\n\nhm", daysAgo: 90)
-        try write("skip.txt", "# No", daysAgo: 0)
+        try write("skip.log", "# No", daysAgo: 0)
         library.show(at: nil); load()
         XCTAssertEqual(library.feed.titles, ["New", "Old", "Trams"])
         search("trams")
@@ -126,6 +126,47 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(try Shelf.create("A/B: test", in: dir).lastPathComponent, "A B  test 2.md")
     }
 
+    func testFoldersAndPins() throws {
+        defer { Pins.all = [] }
+        try FileManager.default.createDirectory(at: dir.appendingPathComponent("Travel/Asia"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: dir.appendingPathComponent("Work"), withIntermediateDirectories: true)
+        try write("a.md", "# A", daysAgo: 0); try write("Travel/b.md", "# B", daysAgo: 1); try write("Travel/Asia/c.md", "# C\n\nwords", daysAgo: 2); try write("Work/d.md", "# D", daysAgo: 60)
+        library.show(at: NSRect(x: 0, y: 0, width: 900, height: 700)); load()
+        func names() -> [String] { library.feed.folders.map { ($0.isCurrent ? "*" : "") + $0.name } }
+        XCTAssertEqual(names(), ["*All", "Travel", "Work"]); XCTAssertEqual(library.feed.titles, ["A", "B", "C", "D"])
+        press(#selector(NSResponder.moveRight(_:)))
+        XCTAssertEqual(names(), ["All", "*Travel", "Asia"]); XCTAssertEqual(library.feed.titles, ["B", "C"])
+        search("a"); XCTAssertEqual(library.feed.titles, ["+a"], "search stays in the folder")
+        press(#selector(NSResponder.cancelOperation(_:))); XCTAssertEqual(names(), ["All", "*Travel", "Asia"])
+        library.look(in: "Travel/Asia"); XCTAssertEqual(names(), ["All", "Travel", "*Asia"]); XCTAssertEqual(library.feed.titles, ["C"])
+        XCTAssertEqual(library.home?.path, dir.appendingPathComponent("Travel/Asia").path)
+        press(#selector(NSResponder.moveLeft(_:))); XCTAssertEqual(names(), ["All", "*Travel", "Asia"])
+        press(#selector(NSResponder.cancelOperation(_:))); XCTAssertEqual(names(), ["*All", "Travel", "Work"])
+
+        // Down to C, then pin it.
+        for _ in 0..<3 { press(#selector(NSResponder.moveDown(_:))) }
+        library.pinPage(nil)
+        XCTAssertEqual(library.feed.titles, ["C", "A", "B", "D"]); XCTAssertEqual(library.feed.headers.first, "Pinned")
+        library.look(in: "Work"); XCTAssertEqual(library.feed.titles, ["D"]); XCTAssertNotEqual(library.feed.headers.first, "Pinned")
+        library.look(in: "Travel"); XCTAssertEqual(library.feed.titles, ["C", "B"])
+        let old = dir.appendingPathComponent("Travel/Asia/c.md"), new = dir.appendingPathComponent("Work/c.md")
+        try FileManager.default.moveItem(at: old, to: new); Pins.follow(old, to: new)
+        library.look(in: ""); load(); XCTAssertEqual(library.feed.titles, ["C", "A", "B", "D"])
+        XCTAssertEqual(library.feed.folders.map(\.name), ["All", "Travel", "Work"])
+
+        // Clicking a folder's name, and “Unpin” under the pointer.
+        func click(_ x: CGFloat, _ y: CGFloat) {
+            let at = library.feed.convert(NSPoint(x: library.feed.bounds.midX - Feed.measure / 2 + x, y: y), to: nil)
+            library.feed.mouseDown(with: NSEvent.mouseEvent(with: .leftMouseDown, location: at, modifierFlags: [], timestamp: 0, windowNumber: library.window!.windowNumber,
+                                                            context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+        }
+        click(40, 16); XCTAssertEqual(names(), ["All", "*Travel"])
+        click(5, 16); XCTAssertEqual(names(), ["*All", "Travel", "Work"])
+        let meta = ("1 min read · Work · " as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12.5)]).width
+        click(meta + 8, 30 + 48 + 16 + 30 + 27 + 10); settle(0.2)
+        XCTAssertEqual(library.feed.titles, ["A", "B", "C", "D"]); XCTAssertTrue(NSDocumentController.shared.documents.isEmpty)
+    }
+
     func testDroppingFilesAddsThem() throws {
         let outside = dir.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
@@ -174,6 +215,8 @@ final class LibraryTests: XCTestCase {
         drop.onHover(true); shot("L8-drop"); drop.onHover(false)
         hover(230); shot("L6-hover")
         library.window!.appearance = NSAppearance(named: .darkAqua); shot("L7-hover-dark"); library.window!.appearance = NSAppearance(named: .aqua)
+        Pins.toggle(dir.appendingPathComponent("3.md")); defer { Pins.all = [] }
+        library.look(in: ""); hover(150); shot("L9-pinned"); library.look(in: "Travel"); shot("L10-folder"); library.look(in: "")
         search("off season"); shot("L2-search")
         search(""); library.feed.move(1); library.feed.move(3); library.window!.appearance = NSAppearance(named: .darkAqua); shot("L3-dark")
         library.window!.appearance = NSAppearance(named: .aqua); Library.folder = nil; library.show(at: nil); shot("L4-empty")

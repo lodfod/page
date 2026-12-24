@@ -32,7 +32,7 @@ final class Document: NSDocument {
         guard fileURL != nil else {
             if text.trimmingCharacters(in: CharacterSet(charactersIn: "# \n\t")).isEmpty { updateChangeCount(.changeCleared); close(); return }
             // A page started here belongs in the library, named after its title or first line.
-            guard let folder = Library.folder, let type = fileType else { return }
+            guard let folder = Library.shared.home, let type = fileType else { return }
             let first = text.split(separator: "\n").first { !$0.allSatisfy(\.isWhitespace) }.map { String($0.prefix(60)) }
             save(to: Shelf.free(title ?? first ?? "", in: folder), ofType: type, for: .saveOperation) { error in
                 if let error { self.presentError(error) } else { self.putAway(); Library.shared.refresh() }
@@ -49,7 +49,7 @@ final class Document: NSDocument {
     }
 
     override func read(from data: Data, ofType type: String) throws {
-        guard let s = String(data: data, encoding: .utf8) ?? NSString.decoded(data) else { throw CocoaError(.fileReadInapplicableStringEncoding) }
+        guard let s = Shelf.decode(data) else { throw CocoaError(.fileReadInapplicableStringEncoding) }
         crlf = s.contains("\r\n")
         loaded = s.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
         written = loaded
@@ -113,14 +113,15 @@ final class Document: NSDocument {
     override var fileURL: URL? {
         didSet {
             guard fileURL != oldValue else { return }
+            if let oldValue, let fileURL { Pins.follow(oldValue, to: fileURL) }
             DispatchQueue.main.async { self.page?.editor.restyleAll(); self.page?.refreshTitle() }
         }
     }
 }
 
-private extension NSString {
-    static func decoded(_ data: Data) -> String? {
-        var s: NSString?
-        return stringEncoding(for: data, encodingOptions: nil, convertedString: &s, usedLossyConversion: nil) == 0 ? nil : s as String?
+/// The system doesn't know `.mdx`, or may think it belongs to another app.
+final class DocumentController: NSDocumentController {
+    override func typeForContents(of url: URL) throws -> String {
+        url.pathExtension.lowercased() == "mdx" ? "net.daringfireball.markdown" : try super.typeForContents(of: url)
     }
 }

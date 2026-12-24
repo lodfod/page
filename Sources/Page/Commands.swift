@@ -27,6 +27,7 @@ struct Command {
         Command("File", "Export…", "e", [.command, .shift], #selector(PageWindow.exportArticle(_:)), "square.and.arrow.up"),
         Command("File", "Relink Images…", "l", [.command, .shift], #selector(PageWindow.relinkImages(_:)), "link"),
         Command("File", "Import…", "i", [.command, .option], #selector(AppDelegate.importPages(_:)), "square.and.arrow.down"),
+        Command("File", "Pin or Unpin", "p", [.command, .option], #selector(PageWindow.pinPage(_:)), "pin"),
         Command("File", "Choose Library Folder…", "", .command, #selector(AppDelegate.chooseLibrary(_:)), "folder.badge.gearshape"),
         Command("File", "Close", "w", .command, #selector(NSWindow.performClose(_:)), "", palette: false),
 

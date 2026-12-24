@@ -49,6 +49,14 @@ public enum Images {
         return escape(f)
     }
 
+    /// Relative wherever the file is, climbing out of the folder if need be.
+    static func relative(_ file: URL, from folder: URL) -> String {
+        let f = file.standardizedFileURL.pathComponents, b = folder.standardizedFileURL.pathComponents
+        let shared = zip(f, b).prefix { $0 == $1 }.count
+        let path = (Array(repeating: "..", count: b.count - shared) + f.dropFirst(shared)).joined(separator: "/")
+        return escape(path).replacingOccurrences(of: ":", with: "%3A")
+    }
+
     public static func rewrite(_ text: String, _ edits: [(NSRange, String)]) -> String {
         let s = NSMutableString(string: text)
         for (r, new) in edits.sorted(by: { $0.0.location > $1.0.location }) { s.replaceCharacters(in: r, with: new) }

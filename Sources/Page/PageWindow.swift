@@ -112,7 +112,7 @@ final class PageWindow: NSWindowController, NSWindowDelegate, EditorDelegate {
 
     func editorDidChange() {}
     func open(_ url: URL, at section: String?) {
-        let text = ["md", "markdown", "mdown", "mdx", "txt", "text"].contains(url.pathExtension.lowercased())
+        let text = Shelf.extensions.union(["text"]).contains(url.pathExtension.lowercased())
         guard text else {
             // Never launch something just because an article linked to it.
             if FileManager.default.fileExists(atPath: url.path) { NSWorkspace.shared.activateFileViewerSelecting([url]) } else { flash("\(url.lastPathComponent) isn’t there") }
@@ -129,6 +129,11 @@ final class PageWindow: NSWindowController, NSWindowDelegate, EditorDelegate {
     func show(reading: Bool) {
         editor.reading = reading
         refreshTitle()
+    }
+
+    @objc func pinPage(_ sender: Any?) {
+        guard let file = document?.fileURL ?? nil, let pinned = Pins.toggle(file) else { flash("Only pages in your library can be pinned"); return }
+        flash(pinned ? "Pinned in your library" : "Unpinned")
     }
 
     @objc func toggleReading(_ sender: Any?) {
